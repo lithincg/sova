@@ -22,6 +22,11 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
 
     Optional<Job> findByIdempotencyKey(String idempotencyKey);
 
+    List<Job> findByClusterIdAndStatus(UUID clusterId, JobStatus status);
+
+    @Query("SELECT j.clusterId, COUNT(j) FROM Job j WHERE j.status = com.lithin.sova.domain.JobStatus.DEAD AND j.clusterId IS NOT NULL GROUP BY j.clusterId")
+    List<Object[]> countDeadJobsByCluster();
+
     @Query("SELECT j.status, COUNT(j) FROM Job j GROUP BY j.status")
     List<Object[]> countGroupedByStatus();
 

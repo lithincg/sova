@@ -18,12 +18,14 @@ public record JobResponse(
         String claimedBy,
         Instant claimedAt,
         String idempotencyKey,
+        UUID clusterId,
         Instant createdAt,
         Instant updatedAt) {
 
     public static JobResponse from(Job j) {
         return new JobResponse(j.getId(), j.getType(), j.getPayload(), j.getStatus(), j.getAttempts(),
                 j.getMaxAttempts(), j.getPriority(), j.getScheduledAt(), j.getNextRetryAt(),
-                j.getClaimedBy(), j.getClaimedAt(), j.getIdempotencyKey(), j.getCreatedAt(), j.getUpdatedAt());
+                j.getClaimedBy(), j.getClaimedAt(), j.getIdempotencyKey(), j.getClusterId(),
+                j.getCreatedAt(), j.getUpdatedAt());
     }
 }

@@ -52,3 +52,11 @@ sova:
   claim-grace-seconds: 15
   retry-base-seconds: 5
   retry-max-seconds: 300
+  ai:
+    enabled: ${SOVA_AI_ENABLED:true}
+    provider: ${SOVA_AI_PROVIDER:auto}
+    api-key: ${SOVA_AI_API_KEY:}
+    base-url: ${SOVA_AI_BASE_URL:}
+    chat-model: ${SOVA_AI_CHAT_MODEL:}
+    embedding-model: ${SOVA_AI_EMBEDDING_MODEL:}
+    similarity-threshold: ${SOVA_AI_SIMILARITY_THRESHOLD:0.85}

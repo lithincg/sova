@@ -1,5 +1,6 @@
 package com.lithin.sova.worker;
 
+import com.lithin.sova.config.SovaAiProperties;
 import com.lithin.sova.config.SovaProperties;
 import com.lithin.sova.domain.Job;
 import com.lithin.sova.domain.JobAttempt;
@@ -23,16 +24,19 @@ public class JobExecutionService {
     private final JobRepository repository;
     private final JobAttemptRepository attemptRepository;
     private final SovaProperties properties;
+    private final SovaAiProperties aiProperties;
     private final MeterRegistry meterRegistry;
 
     public JobExecutionService(
             JobRepository repository,
             JobAttemptRepository attemptRepository,
             SovaProperties properties,
+            SovaAiProperties aiProperties,
             MeterRegistry meterRegistry) {
         this.repository = repository;
         this.attemptRepository = attemptRepository;
         this.properties = properties;
+        this.aiProperties = aiProperties;
         this.meterRegistry = meterRegistry;
     }
 
@@ -73,6 +77,7 @@ public class JobExecutionService {
         if (job.getStatus() == JobStatus.DEAD) {
             meterRegistry.counter("sova.jobs.completed", "status", "dead").increment();
             log.warn("Job {} moved to DEAD after {} attempts: {}", jobId, job.getAttempts(), error.getMessage());
+            enqueueTriageIfEnabled(job);
         } else {
             meterRegistry.counter("sova.jobs.retried").increment();
             log.info("Job {} scheduled for retry #{} at {}: {}",
@@ -96,7 +101,20 @@ public class JobExecutionService {
         meterRegistry.counter("sova.jobs.reclaimed").increment();
         log.warn("Reaper reclaimed stale job {} -> status={} attempts={}",
                 jobId, job.getStatus(), job.getAttempts());
+        if (job.getStatus() == JobStatus.DEAD) {
+            enqueueTriageIfEnabled(job);
+        }
         return true;
+    }
+
+    private void enqueueTriageIfEnabled(Job deadJob) {
+        if (!aiProperties.enabled() || "dlq_triage".equals(deadJob.getType())) {
+            return;
+        }
+        String triageKey = "triage-" + deadJob.getId() + "-" + deadJob.getAttempts();
+        if (repository.findByIdempotencyKey(triageKey).isEmpty()) {
+            repository.save(new Job("dlq_triage", deadJob.getId().toString(), -1, 2, null, triageKey));
+        }
     }
 
     private static String describe(Throwable error) {

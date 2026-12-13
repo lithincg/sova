@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Drawer } from "vaul";
 import {
   Clock,
@@ -15,6 +16,7 @@ import {
   getDisplayState,
   relTime,
   shortId,
+  type DlqCluster,
   type Job,
   type JobAttempt,
 } from "@/lib/api";
@@ -104,6 +106,51 @@ export function PipelineBoard({
   const [drawerAttempts, setDrawerAttempts] = useState<JobAttempt[]>([]);
   const [clearedDoneAt, setClearedDoneAt] = useState<number | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
+  const [clusters, setClusters] = useState<DlqCluster[]>([]);
+  const [triagingId, setTriagingId] = useState<string | null>(null);
+  const [replayingClusterId, setReplayingClusterId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listClusters().then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        setClusters(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [jobs]);
+
+  const clusterById = new Map(clusters.map((c) => [c.id, c]));
+
+  const handleTriageJob = async (jobId: string) => {
+    setTriagingId(jobId);
+    const res = await api.triageJob(jobId);
+    setTriagingId(null);
+    if (res.ok && res.data) {
+      toast.success(`Triaged as ${res.data.category}`);
+      const [cRes, jRes] = await Promise.all([api.listClusters(), api.getJob(jobId)]);
+      if (cRes.ok && cRes.data) setClusters(cRes.data);
+      if (jRes.ok && jRes.data) setDrawerJob(jRes.data);
+    } else {
+      toast.error(res.error || "Triage failed");
+    }
+  };
+
+  const handleReplayCluster = async (clusterId: string) => {
+    setReplayingClusterId(clusterId);
+    const res = await api.replayCluster(clusterId);
+    setReplayingClusterId(null);
+    if (res.ok && res.data) {
+      toast.success(`Replayed ${res.data.replayedCount} jobs in cluster`);
+      const cRes = await api.listClusters();
+      if (cRes.ok && cRes.data) setClusters(cRes.data);
+      setDrawerJobId(null);
+    } else {
+      toast.error(res.error || "Cluster replay failed");
+    }
+  };
 
   useEffect(() => {
     if (!drawerJobId) {
@@ -270,6 +317,25 @@ export function PipelineBoard({
                         <div className="mt-3">
                           <SegmentedAttemptBar job={job} />
                         </div>
+
+                        {isDead && job.clusterId && clusterById.get(job.clusterId) && (
+                          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#FAF8F4] px-2.5 py-1.5 ring-1 ring-[#E6E0D4]">
+                            <span className="truncate font-mono text-[10px] font-medium text-[#57534E]">
+                              {clusterById.get(job.clusterId)!.category}
+                            </span>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] font-semibold ${
+                                clusterById.get(job.clusterId)!.safeToReplay
+                                  ? "text-[#166534]"
+                                  : "text-[#C2410C]"
+                              }`}
+                            >
+                              {clusterById.get(job.clusterId)!.safeToReplay
+                                ? "safe to replay"
+                                : "fix required"}
+                            </span>
+                          </div>
+                        )}
 
                         {/* Card Footer */}
                         <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
@@ -471,6 +537,76 @@ export function PipelineBoard({
 
                 <div className="flex-1 space-y-5 overflow-y-auto p-6">
                   <WaterfallTrace job={drawerJob} attempts={drawerAttempts} />
+
+                  {drawerJob.status === "DEAD" && (() => {
+                    const cluster = drawerJob.clusterId
+                      ? clusterById.get(drawerJob.clusterId)
+                      : undefined;
+                    return (
+                      <div className="overflow-hidden rounded-xl bg-white ring-1 ring-[#E6E0D4]">
+                        <div className="flex items-center justify-between border-b border-[#E6E0D4] px-4 py-2.5">
+                          <span className="font-fraunces text-[15px] font-medium">
+                            DLQ Failure Triage
+                          </span>
+                          {cluster ? (
+                            <span
+                              className={`font-mono text-[11px] font-semibold ${
+                                cluster.safeToReplay
+                                  ? "text-[#166534]"
+                                  : "text-[#C2410C]"
+                              }`}
+                            >
+                              {cluster.category} ·{" "}
+                              {cluster.safeToReplay ? "safe to replay" : "fix required"}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={triagingId === drawerJob.id}
+                              onClick={() => handleTriageJob(drawerJob.id)}
+                              className="rounded-md bg-[#1C1917] px-2.5 py-1 font-mono text-[11px] font-medium text-white hover:bg-[#292524] cursor-pointer disabled:opacity-50"
+                            >
+                              {triagingId === drawerJob.id ? "Triaging..." : "Run triage"}
+                            </button>
+                          )}
+                        </div>
+                        {cluster ? (
+                          <div className="space-y-2.5 p-4 text-[12.5px]">
+                            <div className="text-[#1C1917]">
+                              {cluster.summary || "Clustered via pgvector similarity."}
+                            </div>
+                            {cluster.suggestedFix && (
+                              <div className="rounded-lg bg-[#FAF8F4] px-3 py-2 font-mono text-[11.5px] text-[#57534E] ring-1 ring-[#E6E0D4]">
+                                {cluster.suggestedFix}
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="font-mono text-[11px] text-[#78716C]">
+                                {cluster.activeDeadJobs} active dead / {cluster.jobCount} total in cluster
+                              </span>
+                              {cluster.activeDeadJobs > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={replayingClusterId === cluster.id}
+                                  onClick={() => handleReplayCluster(cluster.id)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#C2410C] px-2.5 py-1 font-mono text-[11px] font-medium text-white hover:bg-[#9A3412] cursor-pointer disabled:opacity-50"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                  {replayingClusterId === cluster.id
+                                    ? "Replaying..."
+                                    : `Replay cluster (${cluster.activeDeadJobs})`}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-4 text-[12px] text-[#78716C]">
+                            Waiting for background AI triage worker, or run triage on demand.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-3 gap-3 rounded-xl bg-white p-4 ring-1 ring-[#E6E0D4]">
                     {[

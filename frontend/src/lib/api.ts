@@ -21,6 +21,29 @@ export interface Job {
   claimedBy: string | null;
   claimedAt: string | null;
   idempotencyKey: string | null;
+  clusterId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TriageCategory =
+  | "PENDING_TRIAGE"
+  | "TRANSIENT_UPSTREAM"
+  | "RATE_LIMITED"
+  | "BAD_PAYLOAD"
+  | "CODE_BUG"
+  | "UNKNOWN";
+
+export interface DlqCluster {
+  id: string;
+  fingerprint: string;
+  sampleError: string;
+  category: TriageCategory;
+  safeToReplay: boolean;
+  summary: string | null;
+  suggestedFix: string | null;
+  jobCount: number;
+  activeDeadJobs: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +116,13 @@ export const api = {
     });
   },
   replayJob: (id: string) => request<Job>(`/jobs/${id}/replay`, { method: "POST" }),
+  listClusters: () => request<DlqCluster[]>("/ai/clusters"),
+  triageJob: (id: string) => request<DlqCluster>(`/ai/triage/${id}`, { method: "POST" }),
+  replayCluster: (clusterId: string) =>
+    request<{ clusterId: string; replayedCount: number; jobs: Job[] }>(
+      `/ai/clusters/${clusterId}/replay`,
+      { method: "POST" }
+    ),
   getHealth: () => request<HealthResponse>("/actuator/health"),
 };
 

@@ -46,6 +46,9 @@ public class Job {
     @Column(name = "idempotency_key", length = 128)
     private String idempotencyKey;
 
+    @Column(name = "cluster_id")
+    private UUID clusterId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -141,6 +144,11 @@ public class Job {
         this.nextRetryAt = null;
         this.claimedBy = null;
         this.claimedAt = null;
+        this.clusterId = null;
+    }
+
+    public void assignCluster(UUID clusterId) {
+        this.clusterId = clusterId;
     }
 
     public UUID getId() { return id; }
@@ -155,6 +163,7 @@ public class Job {
     public String getClaimedBy() { return claimedBy; }
     public Instant getClaimedAt() { return claimedAt; }
     public String getIdempotencyKey() { return idempotencyKey; }
+    public UUID getClusterId() { return clusterId; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

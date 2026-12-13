@@ -63,6 +63,10 @@ const REST_ENDPOINTS = [
   ["GET", "/jobs/{id}", "Get single job"],
   ["GET", "/jobs/{id}/attempts", "Execution attempt history"],
   ["POST", "/jobs/{id}/replay", "Reset DEAD job to PENDING"],
+  ["GET", "/ai/clusters", "List pgvector DLQ failure clusters and AI root-cause triage"],
+  ["POST", "/ai/triage/{jobId}", "Run AI root-cause triage and pgvector clustering on a DEAD job"],
+  ["POST", "/ai/clusters/{clusterId}/replay", "Replay all active DEAD jobs in a failure cluster"],
+  ["POST", "/mcp", "Streamable HTTP MCP server (JSON-RPC 2.0 tools for queue & DLQ ops)"],
   ["GET", "/actuator/prometheus", "Micrometer metrics"],
 ] as const;
 
@@ -903,7 +907,7 @@ export function App() {
                     {REST_ENDPOINTS.map(([method, path, desc]) => (
                       <div
                         key={path}
-                        className="grid grid-cols-[52px_180px_1fr] items-baseline gap-3 px-4 py-3 text-[13px] max-sm:grid-cols-1"
+                        className="grid grid-cols-[52px_minmax(210px,270px)_1fr] items-baseline gap-3 px-4 py-3 text-[13px] max-sm:grid-cols-1"
                       >
                         <span
                           className={`font-mono text-[11px] font-medium ${
@@ -914,10 +918,10 @@ export function App() {
                         >
                           {method}
                         </span>
-                        <span className="font-mono text-[12px] text-[#1C1917]">
+                        <span className="min-w-0 break-all font-mono text-[12px] text-[#1C1917]">
                           {path}
                         </span>
-                        <span className="text-[#57534E]">{desc}</span>
+                        <span className="min-w-0 text-[#57534E]">{desc}</span>
                       </div>
                     ))}
                   </div>
@@ -937,6 +941,14 @@ export function App() {
                   {
                     title: "Replay dead-letter job",
                     cmd: `curl -X POST ${window.location.origin}/jobs/<job-uuid>/replay`,
+                  },
+                  {
+                    title: "List pgvector DLQ clusters",
+                    cmd: `curl -s ${window.location.origin}/ai/clusters`,
+                  },
+                  {
+                    title: "Call MCP server (tools/list)",
+                    cmd: `curl -X POST ${window.location.origin}/mcp \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`,
                   },
                 ].map((snippet) => (
                   <div

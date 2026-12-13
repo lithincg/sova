@@ -8,7 +8,9 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -81,6 +83,18 @@ public class HeartbeatService {
 
     static String keyFor(UUID jobId) {
         return KEY_PREFIX + jobId;
+    }
+
+    @Scheduled(fixedDelayString = "${sova.redis-keepalive-ms:21600000}")
+    void keepRedisAlive() {
+        if (!properties.workerEnabled()) {
+            return;
+        }
+        try {
+            redisTemplate.execute((RedisCallback<String>) conn -> conn.ping());
+        } catch (Exception e) {
+            log.debug("Redis keepalive ping skipped: {}", e.getMessage());
+        }
     }
 
     @PreDestroy
