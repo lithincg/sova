@@ -3,11 +3,14 @@
 [![CI](https://github.com/lithincg/sova/actions/workflows/ci.yml/badge.svg)](https://github.com/lithincg/sova/actions/workflows/ci.yml)
 ![Java 21](https://img.shields.io/badge/Java-21-1C1917?style=flat-square)
 ![Spring Boot 3.4](https://img.shields.io/badge/Spring%20Boot-3.4-166534?style=flat-square)
-![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-0F766E?style=flat-square)
+![PostgreSQL 16 + pgvector](https://img.shields.io/badge/PostgreSQL_16-pgvector-0F766E?style=flat-square)
 ![Redis 7.2](https://img.shields.io/badge/Redis-7.2-C2410C?style=flat-square)
+![Azure Container Apps](https://img.shields.io/badge/Azure-Container_Apps-0078D4?style=flat-square)
 ![React 18 + TypeScript](https://img.shields.io/badge/React%2018-TypeScript-1C1917?style=flat-square)
 
-A distributed background job scheduler built with **Java 21, Spring Boot 3.4, PostgreSQL 16, Redis 7.2, Flyway, React 18, and Docker**. Multiple worker instances claim work concurrently without double-execution via PostgreSQL row locking (`FOR UPDATE SKIP LOCKED`), renew short-lived Redis heartbeats while executing, record per-attempt execution traces, and recover crashed jobs automatically through a background reaper.
+**Live Deployment:** https://sova.lithincg.in *(Azure Container Apps · Southeast Asia + Neon `pgvector` + Upstash Redis + Gemini AI)*
+
+A distributed background job scheduler built with **Java 21, Spring Boot 3.4, PostgreSQL 16 (`pgvector`), Redis 7.2, Flyway, React 18, and Docker**. Multiple worker instances claim work concurrently without double-execution via PostgreSQL row locking (`FOR UPDATE SKIP LOCKED`), renew short-lived Redis heartbeats while executing, record per-attempt execution traces, recover crashed jobs automatically through a background reaper, cluster dead-letter failures with `pgvector` + AI triage, and expose queue operations over a Streamable HTTP **MCP (Model Context Protocol)** server.
 
 ![Sova Pipeline Board](docs/screenshots/pipeline-board.png)
 
@@ -24,6 +27,8 @@ Every core concurrency, durability, and retry invariant is enforced in PostgreSQ
 | **Attempt history & waterfall timing** | `V3__add_job_attempts.sql` (`job_attempts` indexed by `(job_id, id)`) tracks worker ID, outcome (`SUCCEEDED \| FAILED \| REAPED`), error, and `duration_ms` | `JobClaimingAndReaperIT.failureThenSuccess_recordsOrderedAttemptHistory` & `JobServiceTest` — verifies ordered `FAILED -> SUCCEEDED` attempt trace |
 | **Guarded state machine & backoff** | `Job` entity enforces legal transitions (`PENDING -> CLAIMED -> RUNNING -> SUCCEEDED \| PENDING \| DEAD`), exponential backoff (`5s` base, `300s` cap + jitter), and manual DLQ replay | `JobStateMachineTest` (**4 unit tests**) — verifies illegal transition guards, `5 * 2^attempt + jitter` schedule calculation, crash requeue caps, and `DEAD -> PENDING` replay |
 | **Idempotent enqueue** | Optional `Idempotency-Key` request header backed by unique partial index `idx_jobs_idempotency_key` (`WHERE idempotency_key IS NOT NULL`) | Tested via live Playground (`Idempotent submit` returning identical job UUID across parallel `POST /jobs` calls) and `JobService` conflict checks |
+| **AI DLQ triage & `pgvector` clustering** | `V4__add_ai_triage.sql` (`dlq_clusters` with 768-dim HNSW cosine index `idx_dlq_clusters_embedding`); async `dlq_triage` worker embeds dead-letter traces (`gemini-embedding-001` or local fallback), groups matching failures via `<=>`, and classifies root cause + `safeToReplay` via structured JSON (`gemini-3.1-flash-lite-preview` or heuristic fallback) | `DlqTriageAndMcpIT.pgvectorClustering_groupsSimilarDeadJobsAndMcpReplaysCluster` & `AiGatewayClientTest` (**3 unit tests**) |
+| **MCP server for ops** | Streamable HTTP JSON-RPC 2.0 endpoint at `POST /mcp` (`initialize`, `tools/list`, `tools/call`) exposing `get_queue_stats`, `list_dlq_clusters`, `get_job_attempts`, `triage_dead_job`, `replay_job`, and `replay_dlq_cluster` | `DlqTriageAndMcpIT` verifies `tools/list` and cluster replay via `tools/call` |
 | **Graceful worker drain** | Spring Boot graceful shutdown (`20s` phase timeout) lets active executions release heartbeats cleanly before exit | Configured in `application.yml` (`server.shutdown: graceful`) |
 
 ---
@@ -53,6 +58,10 @@ Sova ships a Vite + React 18 TypeScript UI bundled directly into the Spring Boot
 | `GET` | `/jobs/{id}` | Fetch single job metadata and state |
 | `GET` | `/jobs/{id}/attempts` | Fetch ordered execution attempts (`attemptNumber`, `workerId`, `outcome`, `error`, `startedAt`, `finishedAt`, `durationMs`) |
 | `POST` | `/jobs/{id}/replay` | Reset a `DEAD` job back to `PENDING` with `attempts = 0` |
+| `GET` | `/ai/clusters` | List `pgvector` DLQ failure clusters with AI root-cause diagnosis and `safeToReplay` flags |
+| `POST` | `/ai/triage/{jobId}` | Run AI root-cause triage and `pgvector` clustering on a `DEAD` job |
+| `POST` | `/ai/clusters/{clusterId}/replay` | Replay all active `DEAD` jobs belonging to a failure cluster |
+| `POST` | `/mcp` | Streamable HTTP MCP server (JSON-RPC 2.0 tools for queue inspection, AI triage, and replay) |
 | `GET` | `/health` | Plain status probe |
 | `GET` | `/api/info` | Service metadata & endpoint summary |
 
@@ -69,6 +78,9 @@ Sova emits the following application counters from `JobExecutionService`:
 | `sova.jobs.completed` | `status=succeeded` \| `status=dead` | Total terminal job outcomes recorded by workers |
 | `sova.jobs.retried` | — | Transient execution failures rescheduled with exponential backoff |
 | `sova.jobs.reclaimed` | — | Stale in-flight jobs reclaimed by `JobReaper` after missed Redis heartbeats |
+| `sova.ai.clusters.created` / `matched` | — | New vs. semantically matched `pgvector` DLQ failure clusters |
+| `sova.ai.triage.completed` | `category` | Completed AI/heuristic DLQ root-cause diagnoses |
+| `sova.ai.clusters.replayed` | — | Jobs replayed in bulk from a DLQ failure cluster |
 
 ---
 
@@ -113,7 +125,7 @@ curl -X POST http://localhost:8080/jobs/<job-uuid>/replay
 ```bash
 cd frontend
 npm install
-npm run dev    # Proxies /jobs, /actuator, /health, /api -> http://localhost:8080
+npm run dev    # Proxies /jobs, /ai, /mcp, /actuator, /health, /api -> http://localhost:8080
 npm run build  # Type-check (tsc -b) + Vite production bundle
 ```
 
@@ -129,6 +141,8 @@ npm run build  # Type-check (tsc -b) + Vite production bundle
 ./mvnw verify
 ```
 
+- `AiGatewayClientTest` (**3 unit tests**): deterministic 768-dim vector normalization & cosine similarity, heuristic failure classification, provider fallback
 - `JobStateMachineTest` (**4 unit tests**): legal/illegal state transitions, exponential backoff math, DLQ capping, crash requeue & replay
 - `JobServiceTest` (**7 unit tests**): submission defaults, attempt history lookup & 404 handling, replay conflict guards
-- `JobClaimingAndReaperIT` (**3 Testcontainers PostgreSQL 16 integration tests**): 8-thread concurrent claiming (`40` jobs / `0` double-claims), reaper heartbeat expiration recovery (`REAPED` history), ordered retry-then-success trace
+- `DlqTriageAndMcpIT` (**1 Testcontainers `pgvector/pgvector:pg16` integration test**): HNSW semantic clustering across similar vs. distinct failures and end-to-end `POST /mcp` cluster replay
+- `JobClaimingAndReaperIT` (**3 Testcontainers `pgvector/pgvector:pg16` integration tests**): 8-thread concurrent claiming (`40` jobs / `0` double-claims), reaper heartbeat expiration recovery (`REAPED` history), ordered retry-then-success trace
