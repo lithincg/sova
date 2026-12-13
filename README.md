@@ -84,65 +84,16 @@ Sova emits the following application counters from `JobExecutionService`:
 
 ---
 
-## Run Locally
-
-### Full 2-Worker Stack (Docker Compose)
-Starts PostgreSQL 16, Redis 7.2, and two independent worker instances (`worker-1` on `:8080`, `worker-2` on `:8081`):
+## Run & Test
 
 ```bash
-docker compose up --build
+docker compose up --build   # pgvector (:5432), Redis (:6379), worker-1 (:8080), worker-2 (:8081)
+./mvnw test                 # Fast unit suite (14 tests, no Docker required)
+./mvnw verify               # Full unit + Testcontainers pgvector suite (14 unit + 4 ITs)
 ```
 
-- Console & API (Worker 1): `http://localhost:8080`
-- Console & API (Worker 2): `http://localhost:8081`
-
-### Quick `curl` Examples
-
-```bash
-# Submit an echo job
-curl -X POST http://localhost:8080/jobs \
-  -H "Content-Type: application/json" \
-  -d '{"type":"echo","payload":"hello sova","priority":5}'
-
-# Submit a flaky job (fails once, retries with backoff, succeeds on attempt 2)
-curl -X POST http://localhost:8080/jobs \
-  -H "Content-Type: application/json" \
-  -d '{"type":"flaky","payload":"1","maxAttempts":3}'
-
-# Idempotent submission (repeated calls return the exact same UUID)
-curl -X POST http://localhost:8080/jobs \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: order-4821" \
-  -d '{"type":"echo","payload":"charge customer"}'
-
-# Inspect execution attempt trace or replay a dead job
-curl -s http://localhost:8080/jobs/<job-uuid>/attempts
-curl -X POST http://localhost:8080/jobs/<job-uuid>/replay
-```
-
-### Frontend Development
-
-```bash
-cd frontend
-npm install
-npm run dev    # Proxies /jobs, /ai, /mcp, /actuator, /health, /api -> http://localhost:8080
-npm run build  # Type-check (tsc -b) + Vite production bundle
-```
-
----
-
-## Tests
-
-```bash
-# Fast unit suite (no Docker required)
-./mvnw test
-
-# Full unit + Testcontainers PostgreSQL 16 integration suite (requires Docker)
-./mvnw verify
-```
-
-- `AiGatewayClientTest` (**3 unit tests**): deterministic 768-dim vector normalization & cosine similarity, heuristic failure classification, provider fallback
-- `JobStateMachineTest` (**4 unit tests**): legal/illegal state transitions, exponential backoff math, DLQ capping, crash requeue & replay
-- `JobServiceTest` (**7 unit tests**): submission defaults, attempt history lookup & 404 handling, replay conflict guards
-- `DlqTriageAndMcpIT` (**1 Testcontainers `pgvector/pgvector:pg16` integration test**): HNSW semantic clustering across similar vs. distinct failures and end-to-end `POST /mcp` cluster replay
-- `JobClaimingAndReaperIT` (**3 Testcontainers `pgvector/pgvector:pg16` integration tests**): 8-thread concurrent claiming (`40` jobs / `0` double-claims), reaper heartbeat expiration recovery (`REAPED` history), ordered retry-then-success trace
+- **`AiGatewayClientTest` (3 unit tests):** deterministic 768-dim vector normalization & cosine similarity, heuristic failure classification, provider fallback
+- **`JobStateMachineTest` (4 unit tests):** legal/illegal state transitions, exponential backoff math, DLQ capping, crash requeue & replay
+- **`JobServiceTest` (7 unit tests):** submission defaults, attempt history lookup & 404 handling, replay conflict guards
+- **`DlqTriageAndMcpIT` (1 Testcontainers `pgvector/pgvector:pg16` IT):** HNSW semantic clustering across similar vs. distinct failures and end-to-end `POST /mcp` cluster replay
+- **`JobClaimingAndReaperIT` (3 Testcontainers `pgvector/pgvector:pg16` ITs):** 8-thread concurrent claiming (`40` jobs / `0` double-claims), reaper heartbeat expiration recovery (`REAPED` history), ordered retry-then-success trace
